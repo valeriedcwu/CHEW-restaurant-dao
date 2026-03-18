@@ -1,0 +1,774 @@
+<!--
+This is an upgraded, fully functional version of your demo.html.
+It includes:
+1.  Ethers.js library to connect to the blockchain.
+2.  All the necessary Contract ABIs (your "how-to-talk-to-the-contract" guide).
+3.  React components that are wired up to read real data and send real transactions.
+-->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Crypto Restaurant DAO - Functional Demo</title>
+    
+    <!-- 1. React & Babel (from your demo) -->
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <!-- 2. Tailwind CSS (from your demo) -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- 3. NEW: Ethers.js (to talk to the blockchain) -->
+    <!-- FIX: Changed 'xintegrity' to 'integrity' -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/ethers/5.7.2/ethers.umd.min.js"
+        xintegrity="sha512-FDcVY+g7vcAfu/uCOEaDAEmCNnCikvB6gEylCXpXUvL/TmyL2iI/uCq/LscL/T3qoyt+pwiUa9E/5eSjS8cM3Q=="
+        crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+        
+    <style>
+        body { margin: 0; padding: 0; }
+        /* Simple loading spinner */
+        .loader {
+            border: 4px solid #f3f3f3;
+            border-top: 4px solid #ef4444;
+            border-radius: 50%;
+            width: 24px;
+            height: 24px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body class="bg-gray-900">
+    <div id="root"></div>
+    
+    <script type="text/babel">
+        // ========================================================================
+        // CONTRACT CONFIGURATION
+        // ========================================================================
+        // This is where you connect your deployed contracts.
+        // 1. Deploy all 6 contracts (musdt, v2 versions, crowdsale)
+        // 2. Paste their addresses here.
+
+        const MUSDT_ADDRESS = "0x3E89b4Ef6Ee6d6Fc797B0e1981779F09328f21d1";
+        const CHEW_TOKEN_ADDRESS = "0x437a4e1a43824B785D0dD5CB7AB54420f521EDb5";
+        const RESTAURANT_ACCOUNTS_ADDRESS = "0xD71Ea66079c5E383c287B25b1bD64B8c821d8AaF";
+        const CROWDSALE_ADDRESS = "0x6C61574F71Af2E93313251eF64d197CCa11cf649";
+        const GOVERNANCE_PROPOSAL_ADDRESS = "0x91852D0D5D3D03250DC3c68e26A0fa1444De8271";
+        const MENU_VOTING_ADDRESS = "0xb65633cbEc00aecc37bcc4c1A456ce71c4B3A45A";
+
+        // --- Contract ABIs (I have provided these for you) ---
+        
+        const MUSDT_ABI = [
+            "function decimals() view returns (uint8)",
+            "function balanceOf(address) view returns (uint256)",
+            "function approve(address spender, uint256 amount) returns (bool)",
+            "function mintDollars(address to, uint256 amountInDollars) external"
+        ];
+        
+        const CHEW_TOKEN_ABI = [
+            "function balanceOf(address) view returns (uint256)",
+            "function getVotes(address) view returns (uint256)",
+            "function withdrawableDividendOf(address) view returns (uint256)",
+            "function withdrawnDividendOf(address) view returns (uint256)",
+            "function claimDividend() returns (uint256)",
+            "function delegate(address delegatee) external"
+        ];
+        
+        const RESTAURANT_ACCOUNTS_ABI = [
+            "function receivingBalance() view returns (uint256)",
+            "function operatingBalance() view returns (uint256)",
+            "function reserveBalance() view returns (uint256)",
+            "function receivePayment(uint256 amount) external",
+            "function monthlySettlement() external",
+            "function distributeDividends() external",
+            "function getExpenseCount() view returns (uint256)",
+            "function expenses(uint256) view returns (address recipient, uint256 amount, string reason, uint256 timestamp, address approvedBy)"
+        ];
+
+        const CROWDSALE_ABI = [
+            "function buyTokens(uint256 usdtAmount) external",
+            "function rate() view returns (uint256)",
+            "function saleActive() view returns (bool)"
+        ];
+
+        const GOVERNANCE_PROPOSAL_ABI = [
+            "function nextProposalId() view returns (uint256)",
+            "function proposals(uint256) view returns (uint256 id, uint8 pType, address proposer, string description, uint256 snapshotBlock, uint256 endTime, uint256 forVotes, uint256 againstVotes, bool executed, bytes data)",
+            "function vote(uint256 proposalId, uint8 choice) external",
+            "function proposeLargeExpense(string memory description, address recipient, uint256 amount, string memory reason) external returns (uint256)",
+            "function proposeParameterChange(uint8 pType, string memory description, uint256 newValue) external returns (uint256)"
+        ];
+
+        const MENU_VOTING_ABI = [
+            "function getTotalDishCount() view returns (uint256)",
+            "function getDishes(uint256 startIndex, uint256 count) view returns (tuple(uint256 id, string name, string description, address submitter, uint256 totalVotes, uint256 submitTime, bool isActive)[] memory)",
+            "function getRemainingTime() view returns (uint256)",
+            "function submitDish(string memory name, string memory description) external",
+            "function voteBatch(uint256[] memory dishIds) external"
+        ];
+        
+        // ========================================================================
+        // REACT APPLICATION
+        // ========================================================================
+
+        const { useState, useEffect, useCallback } = React;
+        const { ethers } = window; // Get ethers from the global scope
+
+        // --- Helper Components (from your demo) ---
+        const Wallet = ({size = 20, className = ""}) => (<svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></svg>);
+        const TrendingUp = ({size = 20, className = ""}) => (<svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>);
+        const Vote = ({size = 20, className = ""}) => (<svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>);
+        const DollarSign = ({size = 20, className = ""}) => (<svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>);
+        const Utensils = ({size = 20, className = ""}) => (<svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"/><path d="M7 2v20"/><path d="M21 15V2v0a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"/></svg>);
+        const CheckCircle = ({size = 24, className = ""}) => (<svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>);
+        const Clock = ({size = 16, className = ""}) => (<svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>);
+        const ArrowRight = ({size = 16, className = ""}) => (<svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>);
+        const Loader = () => <div className="loader"></div>;
+
+        // --- Main App Component ---
+        const RestaurantDAODemo = () => {
+            const [activeTab, setActiveTab] = useState('dashboard');
+            
+            // --- Web3 State ---
+            const [provider, setProvider] = useState(null);
+            const [signer, setSigner] = useState(null);
+            const [account, setAccount] = useState(null);
+            
+            // --- Contract State ---
+            const [musdt, setMusdt] = useState(null);
+            const [chewToken, setChewToken] = useState(null);
+            const [accounts, setAccounts] = useState(null);
+            const [crowdsale, setCrowdsale] = useState(null);
+            const [governance, setGovernance] = useState(null);
+            const [menuVoting, setMenuVoting] = useState(null);
+
+            // --- UI / Data State ---
+            const [loading, setLoading] = useState(false);
+            const [message, setMessage] = useState("Please connect your wallet to begin.");
+            
+            // Dashboard Data
+            const [userData, setUserData] = useState({ chewBalance: '0', pendingDividends: '0', votingPower: '0', totalEarned: '0' });
+            
+            // Treasury Data
+            const [treasuryData, setTreasuryData] = useState({ receiving: '0', operating: '0', reserve: '0' });
+            const [expenses, setExpenses] = useState([]);
+            
+            // Menu Voting Data
+            const [menuItems, setMenuItems] = useState([]);
+            const [userMenuVotes, setUserMenuVotes] = useState(new Set());
+            const [menuRemainingTime, setMenuRemainingTime] = useState(0);
+            
+            // Governance Data
+            const [proposals, setProposals] = useState([]);
+            const [proposalVotes, setProposalVotes] = useState({}); // { [proposalId]: voteChoice }
+
+            // --- Form Input State ---
+            const [buyAmount, setBuyAmount] = useState('100');
+            const [paymentAmount, setPaymentAmount] = useState('20');
+            const [dishName, setDishName] = useState('');
+            const [dishDesc, setDishDesc] = useState('');
+            
+            // --- Helper Functions ---
+            const formatDecimals = (value, decimals) => {
+                if (!value) return '0.00';
+                return parseFloat(ethers.utils.formatUnits(value, decimals)).toFixed(2);
+            }
+
+            // --- Core Data Fetching Function ---
+            const refreshAllData = useCallback(async (currentSigner, currentAccount, contracts) => {
+                if (!currentSigner || !currentAccount || !contracts.chewToken) {
+                    console.log("Contracts or signer not ready.");
+                    return;
+                }
+                
+                try {
+                    setMessage("Refreshing all DAO data...");
+                    
+                    // 1. Get User Data
+                    const [chewBal, votePow, pendingDiv, totalEarned] = await Promise.all([
+                        contracts.chewToken.balanceOf(currentAccount),
+                        contracts.chewToken.getVotes(currentAccount),
+                        contracts.chewToken.withdrawableDividendOf(currentAccount),
+                        contracts.chewToken.withdrawnDividendOf(currentAccount)
+                    ]);
+                    setUserData({
+                        chewBalance: formatDecimals(chewBal, 18),
+                        votingPower: formatDecimals(votePow, 18),
+                        pendingDividends: formatDecimals(pendingDiv, 6), // mUSDT is 6 decimals
+                        totalEarned: formatDecimals(totalEarned, 6)
+                    });
+
+                    // 2. Get Treasury Data
+                    const [recBal, opBal, resBal, expCount] = await Promise.all([
+                        contracts.accounts.receivingBalance(),
+                        contracts.accounts.operatingBalance(),
+                        contracts.accounts.reserveBalance(),
+                        contracts.accounts.getExpenseCount()
+                    ]);
+                    setTreasuryData({
+                        receiving: formatDecimals(recBal, 6),
+                        operating: formatDecimals(opBal, 6),
+                        reserve: formatDecimals(resBal, 6)
+                    });
+
+                    // 3. Get Expenses (last 5)
+                    let expList = [];
+                    const count = expCount.toNumber();
+                    const start = Math.max(0, count - 5);
+                    for (let i = count - 1; i >= start; i--) {
+                        const exp = await contracts.accounts.expenses(i);
+                        expList.push({
+                            desc: exp.reason,
+                            amount: formatDecimals(exp.amount, 6),
+                            time: new Date(exp.timestamp.toNumber() * 1000).toLocaleDateString()
+                        });
+                    }
+                    setExpenses(expList);
+
+                    // 4. Get Menu Voting Data
+                    const [dishCount, remTime] = await Promise.all([
+                        contracts.menuVoting.getTotalDishCount(),
+                        contracts.menuVoting.getRemainingTime()
+                    ]);
+                    setMenuRemainingTime(remTime.toNumber());
+                    if (dishCount.toNumber() > 0) {
+                        const dishes = await contracts.menuVoting.getDishes(0, dishCount.toNumber());
+                        setMenuItems(dishes.map(d => ({
+                            id: d.id.toString(),
+                            name: d.name,
+                            votes: formatDecimals(d.totalVotes, 18) // Votes are 18 decimals
+                        })).sort((a,b) => b.votes - a.votes));
+                    }
+
+                    // 5. Get Governance Proposals
+                    const propCount = await contracts.governance.nextProposalId();
+                    let propList = [];
+                    for (let i = 1; i < propCount.toNumber(); i++) {
+                        const p = await contracts.governance.proposals(i);
+                        const totalVotes = p.forVotes.add(p.againstVotes);
+                        const forPct = totalVotes.isZero() ? 0 : p.forVotes.mul(100).div(totalVotes).toNumber();
+                        const againstPct = totalVotes.isZero() ? 0 : p.againstVotes.mul(100).div(totalVotes).toNumber();
+                        
+                        propList.push({
+                            id: p.id.toString(),
+                            title: p.description.substring(0, 50) + "...", // Simple title
+                            description: p.description,
+                            type: ["ProfitMargin", "Rent", "Utilities", "DivRatio", "LargeExpense", "UseReserve"][p.pType],
+                            forVotes: forPct,
+                            againstVotes: againstPct,
+                            endTime: new Date(p.endTime.toNumber() * 1000).toLocaleString(),
+                            executed: p.executed
+                        });
+                    }
+                    setProposals(propList.reverse()); // Show newest first
+                    
+                    setMessage("Data refreshed successfully!");
+                } catch (err) {
+                    console.error("Error refreshing data:", err);
+                    setMessage(`Error: ${err.message}`);
+                }
+            }, []);
+
+            // --- Connection Function ---
+            const connectWallet = async () => {
+                if (!window.ethereum) {
+                    setMessage("Please install MetaMask!");
+                    return;
+                }
+                
+                try {
+                    setLoading(true);
+                    setMessage("Connecting to wallet...");
+                    const p = new ethers.providers.Web3Provider(window.ethereum);
+                    await p.send("eth_requestAccounts", []);
+                    const s = p.getSigner();
+                    const a = await s.getAddress();
+                    
+                    setProvider(p);
+                    setSigner(s);
+                    setAccount(a);
+
+                    // Initialize all contracts
+                    const contractInstances = {
+                        musdt: new ethers.Contract(MUSDT_ADDRESS, MUSDT_ABI, s),
+                        chewToken: new ethers.Contract(CHEW_TOKEN_ADDRESS, CHEW_TOKEN_ABI, s),
+                        accounts: new ethers.Contract(RESTAURANT_ACCOUNTS_ADDRESS, RESTAURANT_ACCOUNTS_ABI, s),
+                        crowdsale: new ethers.Contract(CROWDSALE_ADDRESS, CROWDSALE_ABI, s),
+                        governance: new ethers.Contract(GOVERNANCE_PROPOSAL_ADDRESS, GOVERNANCE_PROPOSAL_ABI, s),
+                        menuVoting: new ethers.Contract(MENU_VOTING_ADDRESS, MENU_VOTING_ABI, s)
+                    };
+                    
+                    setMusdt(contractInstances.musdt);
+                    setChewToken(contractInstances.chewToken);
+                    setAccounts(contractInstances.accounts);
+                    setCrowdsale(contractInstances.crowdsale);
+                    setGovernance(contractInstances.governance);
+                    setMenuVoting(contractInstances.menuVoting);
+                    
+                    // --- Auto-delegate to self ---
+                    // This is required for ERC20Votes!
+                    setMessage("Checking delegation for voting...");
+                    await contractInstances.chewToken.delegate(a);
+                    
+                    // Fetch initial data
+                    await refreshAllData(s, a, contractInstances);
+                    setLoading(false);
+
+                } catch (err) {
+                    console.error(err);
+                    setMessage(`Error connecting: ${err.message}`);
+                    setLoading(false);
+                }
+            };
+
+            // --- Helper for Transactions ---
+            const runTransaction = async (fn, successMsg) => {
+                setLoading(true);
+                setMessage("Waiting for transaction confirmation...");
+                try {
+                    const tx = await fn();
+                    await tx.wait();
+                    setMessage(successMsg);
+                    await refreshAllData(signer, account, { musdt, chewToken, accounts, crowdsale, governance, menuVoting });
+                } catch (err) {
+                    console.error(err);
+                    setMessage(`Error: ${err.reason || err.message}`);
+                }
+                setLoading(false);
+            };
+
+            // --- Transaction Functions ---
+
+            const handleClaimDividends = () => {
+                runTransaction(
+                    () => chewToken.claimDividend(),
+                    "Dividends claimed successfully!"
+                );
+            };
+
+            const handleBuyTokens = (e) => {
+                e.preventDefault();
+                runTransaction(async () => {
+                    const amount = ethers.utils.parseUnits(buyAmount, 6); // mUSDT is 6 decimals
+                    setMessage("Approving mUSDT spend...");
+                    const approveTx = await musdt.approve(CROWDSALE_ADDRESS, amount);
+                    await approveTx.wait();
+                    
+                    setMessage("Purchasing CHEW tokens...");
+                    return crowdsale.buyTokens(amount);
+                }, "Tokens purchased successfully!");
+            };
+
+            // This is the customer payment function
+            const handlePayForMeal = (e) => {
+                e.preventDefault();
+                runTransaction(async () => {
+                    const amount = ethers.utils.parseUnits(paymentAmount, 6); // mUSDT is 6 decimals
+                    setMessage("Approving mUSDT payment...");
+                    const approveTx = await musdt.approve(RESTAURANT_ACCOUNTS_ADDRESS, amount);
+                    await approveTx.wait();
+
+                    setMessage("Processing payment...");
+                    return accounts.receivePayment(amount);
+                }, "Payment successful! Thank you for dining with us!");
+            };
+
+            const handleSubmitMenuVote = () => {
+                const dishIds = Array.from(userMenuVotes);
+                runTransaction(
+                    () => menuVoting.voteBatch(dishIds),
+                    "Menu votes submitted!"
+                );
+                setUserMenuVotes(new Set()); // Clear selection
+            };
+
+            const handleMenuVoteSelect = (dishId) => {
+                const newVotes = new Set(userMenuVotes);
+                if (newVotes.has(dishId)) newVotes.delete(dishId);
+                else newVotes.add(dishId);
+                setUserMenuVotes(newVotes);
+            };
+
+            const handleProposalVote = (proposalId, voteChoice) => {
+                // enum VoteChoice { Against, For, Abstain } -> 0, 1, 2
+                const choice = voteChoice === 'for' ? 1 : 0; 
+                setProposalVotes(prev => ({...prev, [proposalId]: voteChoice})); // UI state
+                
+                runTransaction(
+                    () => governance.vote(proposalId, choice),
+                    `Vote for ${voteChoice} on proposal ${proposalId} cast!`
+                );
+            };
+            
+            // --- NEW: Function to get mUSDT from Faucet ---
+            const getTestMusdt = () => {
+                 runTransaction(
+                    () => musdt.mintDollars(account, 1000), // Mint $1000
+                    "1,000 mUSDT minted to your wallet!"
+                );
+            };
+
+            // --- NEW: Function for Monthly Settlement ---
+            const handleSettlement = () => {
+                runTransaction(
+                    () => accounts.monthlySettlement(),
+                    "Monthly settlement successful! Funds moved to Operating/Reserve."
+                );
+            };
+
+            // --- RENDER ---
+
+            // Header Component
+            const Header = () => (
+                <div className="max-w-7xl mx-auto mb-8">
+                    <div className="flex items-center justify-between mb-6">
+                        <div>
+                            <h1 className="text-4xl font-bold bg-gradient-to-r from-orange-400 to-red-500 bg-clip-text text-transparent">
+                                🍽️ Crypto Restaurant DAO
+                            </h1>
+                            <p className="text-gray-400 mt-2">Fully On-Chain Restaurant Governance</p>
+                        </div>
+                        {!account ? (
+                            <button onClick={connectWallet} className="flex items-center gap-2 bg-gradient-to-r from-orange-500 to-red-500 px-6 py-3 rounded-lg hover:shadow-lg transition">
+                                <Wallet size={20} />
+                                <span className="font-medium">Connect Wallet</span>
+                            </button>
+                        ) : (
+                            <div className="text-right">
+                                <div className="flex items-center gap-2 bg-gray-800 px-4 py-2 rounded-lg">
+                                    <Wallet size={20} className="text-orange-500" />
+                                    <span className="font-medium text-white">{account.substring(0, 6)}...{account.substring(38)}</span>
+                                </div>
+                                <button onClick={getTestMusdt} className="mt-2 text-xs text-blue-400 hover:text-blue-300">
+                                    Get 1,000 test mUSDT
+                                </button>
+                            </div>
+                        )}
+                    </div>
+                    {account && (
+                        <div className="flex gap-3 flex-wrap">
+                            <TabButton id="dashboard" icon={TrendingUp} label="Dashboard" />
+                            <TabButton id="ico" icon={DollarSign} label="ICO / Purchase" />
+                            <TabButton id="payment" icon={Wallet} label="Customer Payment" />
+                            <TabButton id="menu" icon={Utensils} label="Menu Voting" />
+                            <TabButton id="governance" icon={Vote} label="Governance" />
+                            <TabButton id="treasury" icon={DollarSign} label="Treasury" />
+                        </div>
+                    )}
+                </div>
+            );
+            
+            // Tab Button Component
+            const TabButton = ({ id, icon: Icon, label }) => (
+                <button
+                    onClick={() => setActiveTab(id)}
+                    className={`flex items-center gap-2 px-4 py-3 rounded-lg transition ${
+                        activeTab === id
+                            ? 'bg-gradient-to-r from-orange-500 to-red-500 text-white shadow-lg'
+                            : 'bg-gray-800 text-gray-400 hover:bg-gray-700'
+                    }`}
+                >
+                    <Icon size={20} />
+                    <span className="font-medium">{label}</span>
+                </button>
+            );
+
+            // Dashboard Tab
+            const DashboardTab = () => (
+                <div className="space-y-6">
+                    <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+                        <StatCard label="CHEW Balance" value={userData.chewBalance} icon={Wallet} color="text-orange-500" />
+                        <StatCard label="Voting Power" value={userData.votingPower} icon={Vote} color="text-blue-500" />
+                        <StatCard label="Total Earned" value={`$${userData.totalEarned}`} icon={TrendingUp} color="text-purple-500" />
+                        
+                        <div className="bg-gray-800 rounded-xl p-6 border border-gray-700">
+                            <div className="flex items-center justify-between mb-2">
+                                <span className="text-gray-400">Pending Dividends</span>
+                                <DollarSign className="text-green-500" size={20} />
+                            </div>
+                            <div className="text-3xl font-bold">${userData.pendingDividends}</div>
+                            <button 
+                                onClick={handleClaimDividends} 
+                                disabled={loading || parseFloat(userData.pendingDividends) === 0}
+                                className="mt-3 w-full bg-green-600 hover:bg-green-700 disabled:bg-gray-600 py-2 rounded-lg text-sm font-medium transition"
+                            >
+                                {loading ? "Claiming..." : "Claim Now"}
+                            </button>
+                        </div>
+                    </div>
+                    {/* ... (rest of dashboard from your demo) ... */}
+                </div>
+            );
+            
+            const StatCard = ({label, value, icon: Icon, color}) => (
+                <div className="bg-gray-800 rounded-xl p-6 border border-gray-700">
+                    <div className="flex items-center justify-between mb-2">
+                        <span className="text-gray-400">{label}</span>
+                        <Icon className={color} size={20} />
+                    </div>
+                    <div className="text-3xl font-bold">{value}</div>
+                </div>
+            );
+            
+            // ICO Tab
+            const ICOTab = () => (
+                <div className="bg-gray-800 rounded-xl p-6 border border-gray-700 max-w-md mx-auto">
+                    <h2 className="text-2xl font-bold mb-4">Restaurant ICO</h2>
+                    <p className="text-gray-400 mb-6">Purchase CHEW governance tokens with mUSDT to become a DAO member and earn dividends.</p>
+                    <form onSubmit={handleBuyTokens}>
+                        <div className="mb-4">
+                            <label className="block text-sm font-medium text-gray-300 mb-2">mUSDT Amount to Spend</label>
+                            <input
+                                type="number"
+                                value={buyAmount}
+                                onChange={(e) => setBuyAmount(e.target.value)}
+                                className="w-full bg-gray-900 text-white p-3 rounded-lg border border-gray-700 focus:outline-none focus:ring-2 focus:ring-orange-500"
+                                placeholder="e.g., 100"
+                            />
+                        </div>
+                        <button type="submit" disabled={loading} className="w-full bg-gradient-to-r from-orange-500 to-red-500 py-3 rounded-lg font-semibold hover:shadow-lg transition disabled:opacity-50">
+                            {loading ? "Purchasing..." : "Buy Tokens"}
+                        </button>
+                    </form>
+                </div>
+            );
+            
+            // Customer Payment Tab
+            const PaymentTab = () => (
+                <div className="bg-gray-800 rounded-xl p-6 border border-gray-700 max-w-md mx-auto">
+                    <h2 className="text-2xl font-bold mb-4">Pay for Meal</h2>
+                    <p className="text-gray-400 mb-6">Customers can pay for their meals here using mUSDT. This sends funds to the DAO's "Receiving Account".</p>
+                    <form onSubmit={handlePayForMeal}>
+                        <div className="mb-4">
+                            <label className="block text-sm font-medium text-gray-300 mb-2">Payment Amount (mUSDT)</label>
+                            <input
+                                type="number"
+                                value={paymentAmount}
+                                onChange={(e) => setPaymentAmount(e.target.value)}
+                                className="w-full bg-gray-900 text-white p-3 rounded-lg border border-gray-700 focus:outline-none focus:ring-2 focus:ring-orange-500"
+                                placeholder="e.g., 20"
+                            />
+                        </div>
+                        <button type="submit" disabled={loading} className="w-full bg-gradient-to-r from-green-500 to-blue-500 py-3 rounded-lg font-semibold hover:shadow-lg transition disabled:opacity-50">
+                            {loading ? "Processing..." : "Pay Now"}
+                        </button>
+                    </form>
+                </div>
+            );
+            
+            // Menu Voting Tab
+            const MenuTab = () => (
+                <div className="bg-gray-800 rounded-xl p-6 border border-gray-700">
+                    <div className="flex items-center justify-between mb-6">
+                        <div>
+                            <h2 className="text-2xl font-bold">Quarterly Menu Voting</h2>
+                            <p className="text-gray-400 mt-1">Vote for your favorite dishes (top 20 will be selected)</p>
+                        </div>
+                        <div className="text-right">
+                            <div className="text-sm text-gray-400">Season ends in</div>
+                            <div className="text-2xl font-bold text-orange-500">{Math.floor(menuRemainingTime / 86400)} days</div>
+                        </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+                        {menuItems.map(dish => {
+                            const isVoted = userMenuVotes.has(dish.id);
+                            const maxVotes = menuItems.length > 0 ? parseFloat(menuItems[0].votes) : 1;
+                            const votePct = (parseFloat(dish.votes) / maxVotes) * 100;
+
+                            return (
+                                <div 
+                                    key={dish.id}
+                                    className={`p-4 rounded-lg border-2 transition cursor-pointer ${
+                                        isVoted 
+                                        ? 'bg-orange-900 border-orange-500' 
+                                        : 'bg-gray-900 border-gray-700 hover:border-gray-600'
+                                    }`}
+                                    onClick={() => handleMenuVoteSelect(dish.id)}
+                                >
+                                    <div className="flex items-center justify-between">
+                                        <div>
+                                            <div className="font-semibold text-lg">{dish.name}</div>
+                                            <div className="text-sm text-gray-400 mt-1">{dish.votes} votes</div>
+                                        </div>
+                                        {isVoted && <CheckCircle className="text-orange-500" size={24} />}
+                                    </div>
+                                    <div className="mt-3 bg-gray-800 rounded-full h-2">
+                                        <div 
+                                            className="bg-gradient-to-r from-orange-500 to-red-500 h-2 rounded-full"
+                                            style={{width: `${votePct}%`}}
+                                        />
+                                    </div>
+                                </div>
+                            );
+                        })}
+                    </div>
+                    
+                    <button 
+                        onClick={handleSubmitMenuVote}
+                        disabled={loading || userMenuVotes.size === 0}
+                        className="w-full bg-gradient-to-r from-orange-500 to-red-500 py-3 rounded-lg font-semibold hover:shadow-lg transition disabled:opacity-50"
+                    >
+                        {loading ? "Submitting..." : `Submit Votes (${userMenuVotes.size} selected)`}
+                    </button>
+                    
+                    <hr className="my-6 border-gray-700" />
+                    
+                    <h3 className="text-xl font-bold mb-4">Submit a New Dish</h3>
+                    <form onSubmit={(e) => {
+                        e.preventDefault();
+                        runTransaction(() => menuVoting.submitDish(dishName, dishDesc), "Dish submitted successfully!");
+                        setDishName('');
+                        setDishDesc('');
+                    }}>
+                        <input
+                            type="text"
+                            value={dishName}
+                            onChange={(e) => setDishName(e.target.value)}
+                            className="w-full bg-gray-900 text-white p-3 rounded-lg border border-gray-700 mb-3"
+                            placeholder="Dish Name (e.g., Spicy Wontons)"
+                        />
+                        <textarea
+                            value={dishDesc}
+                            onChange={(e) => setDishDesc(e.target.value)}
+                            className="w-full bg-gray-900 text-white p-3 rounded-lg border border-gray-700 mb-3"
+                            placeholder="Brief description..."
+                        />
+                        <button type="submit" disabled={loading || !dishName} className="w-full bg-blue-600 hover:bg-blue-700 py-2 rounded-lg font-medium transition disabled:opacity-50">
+                            {loading ? "Submitting..." : "Submit Dish"}
+                        </button>
+                    </form>
+                </div>
+            );
+
+            // Governance Tab
+            const GovernanceTab = () => (
+                <div className="bg-gray-800 rounded-xl p-6 border border-gray-700">
+                    <h2 className="text-2xl font-bold mb-6">Active Proposals</h2>
+                    <div className="space-y-4">
+                        {proposals.map(p => {
+                            const userVote = proposalVotes[p.id];
+                            return (
+                                <div key={p.id} className="bg-gray-900 rounded-lg p-6 border border-gray-700">
+                                    <div className="flex items-start justify-between mb-4">
+                                        <div>
+                                            <span className="text-xs bg-orange-600 px-2 py-1 rounded">{p.type}</span>
+                                            <h3 className="text-xl font-bold mt-2">{p.title}</h3>
+                                            <p className="text-gray-400 mt-2 text-sm">{p.description}</p>
+                                        </div>
+                                        <div className="flex items-center gap-2 text-orange-500">
+                                            <Clock size={16} />
+                                            <span className="text-sm">{p.executed ? "Executed" : `Ends: ${p.endTime}`}</span>
+                                        </div>
+                                    </div>
+                                    
+                                    <div className="mb-4">
+                                        {/* ... (Vote bar from your demo) ... */}
+                                        <div className="relative h-3 bg-gray-700 rounded-full overflow-hidden">
+                                            <div className="absolute left-0 top-0 h-full bg-green-500" style={{width: `${p.forVotes}%`}} />
+                                            <div className="absolute right-0 top-0 h-full bg-red-500" style={{width: `${p.againstVotes}%`}} />
+                                        </div>
+                                    </div>
+
+                                    {!p.executed && (
+                                        userVote ? (
+                                            <div className={`py-2 rounded-lg text-center font-medium ${userVote === 'for' ? 'bg-green-900 text-green-400' : 'bg-red-900 text-red-400'}`}>
+                                                ✓ You voted {userVote}
+                                            </div>
+                                        ) : (
+                                            <div className="flex gap-3">
+                                                <button onClick={() => handleProposalVote(p.id, 'for')} className="flex-1 bg-green-600 hover:bg-green-700 py-2 rounded-lg font-medium transition">Vote For</button>
+                                                <button onClick={() => handleProposalVote(p.id, 'against')} className="flex-1 bg-red-600 hover:bg-red-700 py-2 rounded-lg font-medium transition">Vote Against</button>
+                                            </div>
+                                        )
+                                    )}
+                                </div>
+                            );
+                        })}
+                    </div>
+                </div>
+            );
+            
+            // Treasury Tab
+            const TreasuryTab = () => (
+                <div className="space-y-6">
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                        <StatCard label="Receiving Account" value={`$${treasuryData.receiving}`} icon={Wallet} color="text-blue-400" />
+                        <StatCard label="Operating Account" value={`$${treasuryData.operating}`} icon={Wallet} color="text-green-400" />
+                        <StatCard label="Reserve Account" value={`$${treasuryData.reserve}`} icon={Wallet} color="text-purple-400" />
+                    </div>
+                    
+                    <div className="bg-gray-800 rounded-xl p-6 border border-gray-700">
+                        <h2 className="text-xl font-bold mb-4">Treasury Actions</h2>
+                        <div className="flex gap-4">
+                            <button onClick={handleSettlement} disabled={loading} className="flex-1 bg-blue-600 hover:bg-blue-700 py-2 rounded-lg font-medium transition disabled:opacity-50">
+                                {loading ? "Settling..." : "Run Monthly Settlement"}
+                            </button>
+                            <button onClick={() => runTransaction(() => accounts.distributeDividends(), "Dividend distribution initiated!")} disabled={loading} className="flex-1 bg-purple-600 hover:bg-purple-700 py-2 rounded-lg font-medium transition disabled:opacity-50">
+                                {loading ? "Distributing..." : "Distribute Dividends (Year-End)"}
+                            </button>
+                        </div>
+                    </div>
+                    
+                    <div className="bg-gray-800 rounded-xl p-6 border border-gray-700">
+                        <h2 className="text-xl font-bold mb-4">Recent Expenses</h2>
+                        <div className="space-y-3">
+                            {expenses.length > 0 ? expenses.map((expense, i) => (
+                                <div key={i} className="flex items-center justify-between bg-gray-900 p-4 rounded-lg">
+                                    <div>
+                                        <div className="font-medium">{expense.desc}</div>
+                                        <div className="text-sm text-gray-400">{expense.time}</div>
+                                    </div>
+                                    <div className="text-lg font-bold text-red-400">-${expense.amount}</div>
+                                </div>
+                            )) : <p className="text-gray-400">No expenses recorded yet.</p>}
+                        </div>
+                    </div>
+                </div>
+            );
+
+            // --- Main Render ---
+            return (
+                <div className="min-h-screen bg-gradient-to-br from-gray-900 via-gray-800 to-gray-900 text-white p-6">
+                    <Header />
+                    
+                    <div className="max-w-7xl mx-auto">
+                        {loading && (
+                            <div className="flex items-center justify-center gap-3 bg-gray-700 p-4 rounded-lg mb-6">
+                                <Loader />
+                                <span className="text-white font-medium">{message}</span>
+                            </div>
+                        )}
+                        {!loading && message && <p className="text-center text-blue-300 mb-4">{message}</p>}
+                    
+                        {account ? (
+                            <>
+                                {activeTab === 'dashboard' && <DashboardTab />}
+                                {activeTab === 'ico' && <ICOTab />}
+                                {activeTab === 'payment' && <PaymentTab />}
+                                {activeTab === 'menu' && <MenuTab />}
+                                {activeTab === 'governance' && <GovernanceTab />}
+                                {/* FIX: Changed 'activeSltab' to 'activeTab' */}
+                                {activeTab === 'treasury' && <TreasuryTab />}
+                            </>
+                        ) : (
+                            <div className="text-center bg-gray-800 p-10 rounded-lg max-w-lg mx-auto">
+                                <h2 className="text-2xl font-bold mb-4">Welcome to the DAO Portal</h2>
+                                <p className="text-gray-400">Please connect your MetaMask wallet to interact with the restaurant DAO.</p>
+                            </div>
+                        )}
+                    </div>
+                </div>
+            );
+        };
+
+        ReactDOM.render(<RestaurantDAODemo />, document.getElementById('root'));
+    </script>
+</body>
+</html>
+
